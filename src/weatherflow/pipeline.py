@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -19,6 +20,7 @@ from weatherflow.load import (
     load,
     write_parquet,
 )
+from weatherflow.load_postgres import load_postgres
 from weatherflow.lookups import load_weatherapi_codes, load_wmo_codes
 from weatherflow.transform import normalise_open_meteo, normalise_weatherapi, transform
 from weatherflow.validate import (
@@ -33,6 +35,17 @@ from weatherflow.watermark import TS_FORMAT, compute_window, get_high_water_mark
 logger = logging.getLogger(__name__)
 
 SOURCE_CHOICES = ("open_meteo", "weatherapi", "all")
+TARGET_CHOICES = ("sqlite", "postgres")
+
+
+def _target(cfg: dict[str, Any]) -> str:
+    """Warehouse target: env WAREHOUSE_TARGET, then config warehouse.target, else sqlite."""
+    target = os.environ.get("WAREHOUSE_TARGET") or cfg.get("warehouse", {}).get(
+        "target", "sqlite"
+    )
+    if target not in TARGET_CHOICES:
+        raise ValueError(f"warehouse target must be one of {TARGET_CHOICES}, got {target!r}")
+    return target
 
 
 def _process(
@@ -64,6 +77,8 @@ def _process(
     if collect is not None:
         collect[source] = good
     write_parquet(good, Path(cfg["paths"]["processed_dir"]))
+    if _target(cfg) == "postgres":
+        return load_postgres(good, cfg, source=source)
     return load(good, Path(cfg["paths"]["database"]), cfg, source=source)
 
 
