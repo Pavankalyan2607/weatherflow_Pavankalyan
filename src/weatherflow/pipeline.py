@@ -22,6 +22,7 @@ from weatherflow.load import (
 from weatherflow.lookups import load_weatherapi_codes, load_wmo_codes
 from weatherflow.transform import normalise_open_meteo, normalise_weatherapi, transform
 from weatherflow.validate import (
+    cross_source_check,
     raise_for_blocking,
     validate,
     write_dq_report,
@@ -34,11 +35,19 @@ logger = logging.getLogger(__name__)
 SOURCE_CHOICES = ("open_meteo", "weatherapi", "all")
 
 
-def _process(raw: list, cfg: dict[str, Any], source: str, incremental: bool) -> int:
+def _process(
+    raw: list,
+    cfg: dict[str, Any],
+    source: str,
+    incremental: bool,
+    collect: dict | None = None,
+) -> int:
     """Shared Transform -> Validate -> Load path used by run and backfill.
 
     The source decides which normaliser and which weather-code lookup are used.
-    Everything after that is identical for every source.
+    Everything after that is identical for every source. If collect is given,
+    the validated rows are stored in it under the source name (used for the
+    cross-source check).
     """
     ingested_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
     if source == SOURCE_WEATHERAPI:
@@ -52,6 +61,8 @@ def _process(raw: list, cfg: dict[str, Any], source: str, incremental: bool) -> 
     write_dq_report(results, len(df), len(bad), cfg["data_quality"]["report_dir"])
     raise_for_blocking(results)
 
+    if collect is not None:
+        collect[source] = good
     write_parquet(good, Path(cfg["paths"]["processed_dir"]))
     return load(good, Path(cfg["paths"]["database"]), cfg, source=source)
 
@@ -77,7 +88,8 @@ def run(source: str = "open_meteo") -> int:
     """Incremental run for one or both sources. Returns rows loaded.
 
     source is "open_meteo", "weatherapi" or "all". The API key is checked first,
-    so a missing key fails before any request is sent.
+    so a missing key fails before any request is sent. When both sources run,
+    a warn-level cross-source check compares their temperatures.
     """
     if source not in SOURCE_CHOICES:
         raise ValueError(f"source must be one of {SOURCE_CHOICES}, got {source!r}")
@@ -86,19 +98,31 @@ def run(source: str = "open_meteo") -> int:
     api_key = require_env("WEATHERAPI_KEY") if source in ("weatherapi", "all") else None
 
     rows = 0
+    collected: dict = {}
     if source in ("open_meteo", "all"):
         windows = build_windows(cfg, datetime.now(timezone.utc))
         raw = extract(cfg, windows)
         if raw:
-            rows += _process(raw, cfg, SOURCE_FORECAST, incremental=True)
+            rows += _process(raw, cfg, SOURCE_FORECAST, incremental=True, collect=collected)
         else:
             logger.error("No data extracted, nothing to load")
     if source in ("weatherapi", "all"):
         raw = extract_weatherapi(cfg, api_key)
         if raw:
-            rows += _process(raw, cfg, SOURCE_WEATHERAPI, incremental=True)
+            rows += _process(raw, cfg, SOURCE_WEATHERAPI, incremental=True, collect=collected)
         else:
             logger.error("WeatherAPI: no data extracted, nothing to load")
+
+    if SOURCE_FORECAST in collected and SOURCE_WEATHERAPI in collected:
+        first, second = collected[SOURCE_FORECAST], collected[SOURCE_WEATHERAPI]
+        result = cross_source_check(
+            first, second, cfg["data_quality"]["max_cross_source_diff_c"]
+        )
+        write_dq_report(
+            [result], len(first) + len(second), 0, cfg["data_quality"]["report_dir"], suffix="_cross_source"
+        )
+        logger.info("Cross-source check: %s", result.details)
+
     logger.info("Pipeline finished: %d rows in %.1fs", rows, time.perf_counter() - start)
     return rows
 

@@ -157,13 +157,13 @@ def write_quarantine(bad: pd.DataFrame, quarantine_dir: Path) -> Path | None:
 
 
 def write_dq_report(
-    results: list[CheckResult], total_rows: int, quarantined_rows: int, report_dir: str
+    results: list[CheckResult], total_rows: int, quarantined_rows: int, report_dir: str, suffix: str = ""
 ) -> Path:
     """Write a markdown DQ summary for this run."""
     now = datetime.now(timezone.utc)
     folder = PROJECT_ROOT / report_dir
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{now:%Y%m%dT%H%M%S}.md"
+    path = folder / f"{now:%Y%m%dT%H%M%S}{suffix}.md"
     lines = [
         f"# Data quality report {now:%Y-%m-%d %H:%M:%S} UTC",
         "",
@@ -182,3 +182,25 @@ def write_dq_report(
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     logger.info("DQ report written to %s", path)
     return path
+def cross_source_check(
+    first: pd.DataFrame, second: pd.DataFrame, max_diff_c: float
+) -> CheckResult:
+    """Warn when two sources disagree on temperature for the same city and hour."""
+    cols = KEY_COLUMNS + ["temperature_c"]
+    merged = first[cols].merge(second[cols], on=KEY_COLUMNS, suffixes=("_a", "_b"))
+    name, dimension = "cross_source_temperature", "Consistency"
+    if merged.empty:
+        return CheckResult(name, dimension, "warn", True, 0, "no overlapping hours to compare")
+    merged["diff_c"] = (merged["temperature_c_a"] - merged["temperature_c_b"]).abs()
+    bad = merged[merged["diff_c"] > max_diff_c]
+    if bad.empty:
+        return CheckResult(
+            name, dimension, "warn", True, 0, f"ok ({len(merged)} overlapping rows compared)"
+        )
+    worst = bad.loc[bad["diff_c"].idxmax()]
+    details = (
+        f"{len(bad)} of {len(merged)} overlapping rows differ by more than {max_diff_c} C; "
+        f"worst: {worst['city']} at {worst['observed_at_utc']} ({worst['diff_c']:.1f} C)"
+    )
+    logger.warning("DQ check failed [warn] %s: %s", name, details)
+    return CheckResult(name, dimension, "warn", False, len(bad), details)
