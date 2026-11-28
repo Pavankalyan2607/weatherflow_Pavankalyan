@@ -87,3 +87,22 @@ Latest result: 64 passed.
 - `watermark.py`: high-water mark and incremental window logic
 - `pipeline.py`: `run` and `backfill`
 - `__main__.py`: command line
+
+## Second source: WeatherAPI
+
+weatherflow can load a second source, WeatherAPI.com, next to Open-Meteo.
+
+### Set up the API key
+
+1. Create a free key at weatherapi.com.
+2. Copy `.env.example` to `.env` and put your key after `WEATHERAPI_KEY=`.
+3. Never commit `.env`. It is ignored by Git. Check with `git check-ignore -v .env`.
+
+If the key is missing, the run stops with exit code 1 before any request is sent.
+
+### Choose the source
+
+```powershell
+python -m weatherflow run --source open_meteo   # Open-Meteo only
+python -m weatherflow run --source weatherapi   # WeatherAPI only
+python -m weatherflow run --source all          # both (default)
