@@ -106,3 +106,5 @@ If the key is missing, the run stops with exit code 1 before any request is sent
 python -m weatherflow run --source open_meteo   # Open-Meteo only
 python -m weatherflow run --source weatherapi   # WeatherAPI only
 python -m weatherflow run --source all          # both (default)
+## PostgreSQL warehouse
+Run the warehouse in Docker and switch the pipeline to it with WAREHOUSE_TARGET=postgres. Setup, evidence and design notes are in docs/adr/postgres-warehouse.md.
