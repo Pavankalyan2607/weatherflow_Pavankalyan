@@ -10,10 +10,17 @@ from typing import Any
 import pandas as pd
 
 from weatherflow.config import load_config
-from weatherflow.extract import extract, extract_backfill
-from weatherflow.load import SOURCE_ARCHIVE, SOURCE_FORECAST, load, write_parquet
-from weatherflow.lookups import load_wmo_codes
-from weatherflow.transform import transform
+from weatherflow.env import require_env
+from weatherflow.extract import extract, extract_backfill, extract_weatherapi
+from weatherflow.load import (
+    SOURCE_ARCHIVE,
+    SOURCE_FORECAST,
+    SOURCE_WEATHERAPI,
+    load,
+    write_parquet,
+)
+from weatherflow.lookups import load_weatherapi_codes, load_wmo_codes
+from weatherflow.transform import normalise_open_meteo, normalise_weatherapi, transform
 from weatherflow.validate import (
     raise_for_blocking,
     validate,
@@ -24,11 +31,21 @@ from weatherflow.watermark import TS_FORMAT, compute_window, get_high_water_mark
 
 logger = logging.getLogger(__name__)
 
+SOURCE_CHOICES = ("open_meteo", "weatherapi", "all")
+
 
 def _process(raw: list, cfg: dict[str, Any], source: str, incremental: bool) -> int:
-    """Shared Transform -> Validate -> Load path used by run and backfill."""
+    """Shared Transform -> Validate -> Load path used by run and backfill.
+
+    The source decides which normaliser and which weather-code lookup are used.
+    Everything after that is identical for every source.
+    """
     ingested_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
-    df = transform(raw, load_wmo_codes(), ingested_at)
+    if source == SOURCE_WEATHERAPI:
+        normalise, lookup = normalise_weatherapi, load_weatherapi_codes()
+    else:
+        normalise, lookup = normalise_open_meteo, load_wmo_codes()
+    df = transform(raw, lookup, ingested_at, normalise)
 
     good, bad, results = validate(df, cfg, incremental=incremental)
     write_quarantine(bad, Path(cfg["paths"]["quarantine_dir"]))
@@ -56,16 +73,32 @@ def build_windows(cfg: dict[str, Any], now_utc: datetime) -> dict:
     return windows
 
 
-def run() -> int:
-    """Incremental run: fetch only what is new (plus the forecast). Returns rows loaded."""
+def run(source: str = "open_meteo") -> int:
+    """Incremental run for one or both sources. Returns rows loaded.
+
+    source is "open_meteo", "weatherapi" or "all". The API key is checked first,
+    so a missing key fails before any request is sent.
+    """
+    if source not in SOURCE_CHOICES:
+        raise ValueError(f"source must be one of {SOURCE_CHOICES}, got {source!r}")
     start = time.perf_counter()
     cfg = load_config()
-    windows = build_windows(cfg, datetime.now(timezone.utc))
-    raw = extract(cfg, windows)
-    if not raw:
-        logger.error("No data extracted, nothing to load")
-        return 0
-    rows = _process(raw, cfg, SOURCE_FORECAST, incremental=True)
+    api_key = require_env("WEATHERAPI_KEY") if source in ("weatherapi", "all") else None
+
+    rows = 0
+    if source in ("open_meteo", "all"):
+        windows = build_windows(cfg, datetime.now(timezone.utc))
+        raw = extract(cfg, windows)
+        if raw:
+            rows += _process(raw, cfg, SOURCE_FORECAST, incremental=True)
+        else:
+            logger.error("No data extracted, nothing to load")
+    if source in ("weatherapi", "all"):
+        raw = extract_weatherapi(cfg, api_key)
+        if raw:
+            rows += _process(raw, cfg, SOURCE_WEATHERAPI, incremental=True)
+        else:
+            logger.error("WeatherAPI: no data extracted, nothing to load")
     logger.info("Pipeline finished: %d rows in %.1fs", rows, time.perf_counter() - start)
     return rows
 
@@ -98,7 +131,10 @@ def backfill(
     start_date: date | None = None,
     end_date: date | None = None,
 ) -> int:
-    """Load history from the archive API. Safe to re-run (idempotent upsert)."""
+    """Load history from the archive API. Safe to re-run (idempotent upsert).
+
+    Open-Meteo only: the WeatherAPI free plan has no long history.
+    """
     start_time = time.perf_counter()
     cfg = load_config()
     start, end = resolve_backfill_range(
