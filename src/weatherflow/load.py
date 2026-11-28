@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 SCHEMA_FILE = Path(__file__).resolve().parents[2] / "sql" / "schema.sql"
 SOURCE_FORECAST = "open_meteo_forecast"
 SOURCE_ARCHIVE = "open_meteo_archive"
+SOURCE_WEATHERAPI = "weatherapi_forecast"
 SOURCE = SOURCE_FORECAST  # default source for the normal (incremental) run
 DEFAULT_COUNTRY = "United Kingdom"
 

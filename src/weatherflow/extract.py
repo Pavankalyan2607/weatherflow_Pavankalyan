@@ -1,4 +1,4 @@
-"""Extract step: call Open-Meteo and save raw JSON."""
+"""Extract step: call the weather APIs and save raw JSON."""
 from __future__ import annotations
 
 import json
@@ -13,8 +13,20 @@ import requests
 logger = logging.getLogger(__name__)
 
 
+def _describe_error(exc: requests.RequestException) -> str:
+    """Short description of a request error, without the URL.
+
+    Request URLs can contain an API key, and str(exc) includes the URL, so we
+    log only the status code or the exception class.
+    """
+    response = getattr(exc, "response", None)
+    if response is not None:
+        return f"HTTP {response.status_code}"
+    return type(exc).__name__
+
+
 def _is_retryable(exc: requests.RequestException) -> bool:
-    """Retry timeouts, connection errors and 5xx. Never retry 4xx."""
+    """Retry timeouts, connection errors and 5xx. Never retry 4xx (incl. 401/403)."""
     if isinstance(exc, (requests.Timeout, requests.ConnectionError)):
         return True
     if isinstance(exc, requests.HTTPError) and exc.response is not None:
@@ -46,7 +58,7 @@ def _get_json(
                 raise
             wait = 2 ** (attempt - 1)  # 1s, 2s, 4s
             logger.warning("%s: attempt %d/%d failed (%s). Retrying in %ds",
-                           label, attempt, attempts, exc, wait)
+                           label, attempt, attempts, _describe_error(exc), wait)
             time.sleep(wait)
     raise RuntimeError("unreachable")
 
@@ -72,6 +84,18 @@ def fetch_range(
     }
     logger.info("%s: requesting %s to %s (%s)", city["name"], start_date, end_date, url_key)
     return _get_json(api_cfg[url_key], params, api_cfg, city["name"])
+
+
+def fetch_city_weatherapi(
+    city: dict[str, Any], api_cfg: dict[str, Any], key: str
+) -> dict[str, Any]:
+    """Fetch today's hourly forecast from WeatherAPI.com (needs an API key)."""
+    params = {
+        "key": key,
+        "q": f"{city['latitude']},{city['longitude']}",
+        "days": api_cfg["weatherapi_days"],
+    }
+    return _get_json(api_cfg["weatherapi_url"], params, api_cfg, f"{city['name']} (weatherapi)")
 
 
 def save_raw(city_name: str, payload: dict[str, Any], raw_dir: Path, suffix: str = "") -> Path:
@@ -117,7 +141,32 @@ def extract(
                         len(payload["hourly"]["time"]), path)
             results.append((city["name"], payload))
         except requests.RequestException as exc:
-            logger.error("%s: failed (%s)", city["name"], exc)
+            logger.error("%s: failed (%s)", city["name"], _describe_error(exc))
+    return results
+
+
+def extract_weatherapi(
+    cfg: dict[str, Any], key: str
+) -> list[tuple[str, dict[str, Any]]]:
+    """Extract all cities from WeatherAPI.com. Raw files end in _weatherapi.json.
+
+    A 401/403 means the key is wrong, so we stop instead of failing for each city.
+    """
+    results = []
+    for city in cfg["cities"]:
+        try:
+            payload = fetch_city_weatherapi(city, cfg["api"], key)
+        except requests.RequestException as exc:
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            if status in (401, 403):
+                logger.error("WeatherAPI rejected the key (HTTP %s). Check WEATHERAPI_KEY.", status)
+                break
+            logger.error("%s (weatherapi): failed (%s)", city["name"], _describe_error(exc))
+            continue
+        path = save_raw(city["name"], payload, cfg["paths"]["raw_dir"], suffix="_weatherapi")
+        hours = sum(len(day["hour"]) for day in payload["forecast"]["forecastday"])
+        logger.info("%s (weatherapi): %d hourly records -> %s", city["name"], hours, path)
+        results.append((city["name"], payload))
     return results
 
 
@@ -139,7 +188,8 @@ def extract_backfill(
                     city, cfg["api"], chunk_start, chunk_end, url_key="archive_url"
                 )
             except requests.RequestException as exc:
-                logger.error("%s %s to %s: failed (%s)", city["name"], chunk_start, chunk_end, exc)
+                logger.error("%s %s to %s: failed (%s)", city["name"], chunk_start,
+                             chunk_end, _describe_error(exc))
                 continue
             suffix = f"_{chunk_start:%Y%m%d}_{chunk_end:%Y%m%d}"
             path = save_raw(city["name"], payload, cfg["paths"]["raw_dir"], suffix)

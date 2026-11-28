@@ -5,7 +5,7 @@ Nothing here reads files, calls APIs or touches the database.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 import pandas as pd
@@ -53,8 +53,36 @@ def standardise_columns(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def normalise_open_meteo(payload: dict[str, Any], city: str) -> pd.DataFrame:
+    """Open-Meteo payload -> canonical columns (one row per hour)."""
+    return standardise_columns(flatten_payload(payload, city))
+
+
+def normalise_weatherapi(payload: dict[str, Any], city: str) -> pd.DataFrame:
+    """WeatherAPI.com payload -> the same canonical columns as Open-Meteo.
+
+    time_epoch is Unix seconds, which is UTC by definition, so we use it instead of
+    the 'time' string (whose timezone the docs do not state).
+    """
+    hours = [h for day in payload["forecast"]["forecastday"] for h in day["hour"]]
+    raw = pd.DataFrame(hours)
+    out = pd.DataFrame({
+        "city": city,
+        "observed_at_utc": pd.to_datetime(raw["time_epoch"], unit="s", utc=True),
+        "temperature_c": raw["temp_c"],
+        "feels_like_c": raw["feelslike_c"],
+        "humidity_pct": raw["humidity"],
+        "precipitation_mm": raw["precip_mm"],
+        "wind_speed_kmh": raw["wind_kph"],
+        "weather_code": raw["condition"].map(lambda c: c["code"]),
+        "is_daylight": raw["is_day"].eq(1),
+    })
+    out["observed_at_local"] = out["observed_at_utc"].dt.tz_convert(LOCAL_TZ)
+    return out
+
+
 def add_weather_description(df: pd.DataFrame, lookup: pd.DataFrame) -> pd.DataFrame:
-    """Join WMO description and category on weather_code. Unknown codes become 'unknown'."""
+    """Join description and category on weather_code. Unknown codes become 'unknown'."""
     out = df.merge(lookup, on="weather_code", how="left")
     out["weather_description"] = out["weather_description"].fillna("unknown")
     out["weather_category"] = out["weather_category"].fillna("unknown")
@@ -94,11 +122,18 @@ def deduplicate(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def transform(raw: list[tuple[str, dict[str, Any]]], wmo_lookup: pd.DataFrame,
-              ingested_at: str) -> pd.DataFrame:
-    """Run all transformations in order and return the final table."""
-    df = pd.concat([flatten_payload(p, c) for c, p in raw], ignore_index=True)
-    df = standardise_columns(df)
+def transform(
+    raw: list[tuple[str, dict[str, Any]]],
+    wmo_lookup: pd.DataFrame,
+    ingested_at: str,
+    normalise: Callable[[dict[str, Any], str], pd.DataFrame] = normalise_open_meteo,
+) -> pd.DataFrame:
+    """Run all transformations in order and return the final table.
+
+    normalise picks the source (Open-Meteo by default). wmo_lookup is the weather
+    code -> description/category table for that source's codes.
+    """
+    df = pd.concat([normalise(p, c) for c, p in raw], ignore_index=True)
     df["ingested_at_utc"] = ingested_at
     df = add_weather_description(df, wmo_lookup)
     df = add_derived_metrics(df)

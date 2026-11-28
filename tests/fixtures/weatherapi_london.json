@@ -1,0 +1,27 @@
+{
+  "location": {
+    "name": "London",
+    "region": "City of London, Greater London",
+    "country": "United Kingdom",
+    "lat": 51.52,
+    "lon": -0.11,
+    "tz_id": "Europe/London",
+    "localtime_epoch": 1784070000,
+    "localtime": "2026-07-15 00:00"
+  },
+  "forecast": {
+    "forecastday": [
+      {
+        "date": "2026-07-15",
+        "hour": [
+          {"time_epoch": 1784070000, "time": "2026-07-15 00:00", "temp_c": 14.1, "is_day": 0, "condition": {"text": "Clear", "code": 1000}, "wind_kph": 9.0, "humidity": 82, "feelslike_c": 13.4, "precip_mm": 0.0},
+          {"time_epoch": 1784073600, "time": "2026-07-15 01:00", "temp_c": 13.8, "is_day": 0, "condition": {"text": "Clear", "code": 1000}, "wind_kph": 8.6, "humidity": 84, "feelslike_c": 13.1, "precip_mm": 0.0},
+          {"time_epoch": 1784077200, "time": "2026-07-15 02:00", "temp_c": 13.5, "is_day": 0, "condition": {"text": "Partly cloudy", "code": 1003}, "wind_kph": 8.3, "humidity": 85, "feelslike_c": 12.8, "precip_mm": 0.0},
+          {"time_epoch": 1784080800, "time": "2026-07-15 03:00", "temp_c": 13.2, "is_day": 0, "condition": {"text": "Cloudy", "code": 1006}, "wind_kph": 8.0, "humidity": 86, "feelslike_c": 12.5, "precip_mm": 0.0},
+          {"time_epoch": 1784084400, "time": "2026-07-15 04:00", "temp_c": 13.0, "is_day": 0, "condition": {"text": "Light rain", "code": 1183}, "wind_kph": 7.9, "humidity": 88, "feelslike_c": 12.3, "precip_mm": 0.4},
+          {"time_epoch": 1784088000, "time": "2026-07-15 05:00", "temp_c": 13.4, "is_day": 1, "condition": {"text": "Overcast", "code": 1009}, "wind_kph": 8.2, "humidity": 87, "feelslike_c": 12.7, "precip_mm": 0.1}
+        ]
+      }
+    ]
+  }
+}
