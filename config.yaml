@@ -47,3 +47,5 @@ backfill:
   sleep_seconds: 1
 incremental:
   overlap_hours: 2
+  weatherapi_url: https://api.weatherapi.com/v1/forecast.json
+  weatherapi_days: 1
