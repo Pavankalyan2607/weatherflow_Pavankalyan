@@ -108,3 +108,15 @@ python -m weatherflow run --source weatherapi   # WeatherAPI only
 python -m weatherflow run --source all          # both (default)
 ## PostgreSQL warehouse
 Run the warehouse in Docker and switch the pipeline to it with WAREHOUSE_TARGET=postgres. Setup, evidence and design notes are in docs/adr/postgres-warehouse.md.
+
+## Run with Docker
+
+Build the image and run the pipeline against the PostgreSQL warehouse container:
+
+    docker compose up -d warehouse
+    docker compose build pipeline
+    docker compose run --rm pipeline run
+    docker compose run --rm pipeline backfill --days 7
+    docker compose run --rm pipeline run --source weatherapi
+
+Secrets come from .env at run time (env_file) and are never baked into the image (see .dockerignore). Inside Compose the database host is the service name warehouse, not localhost. The ./data folder is mounted, so raw, processed and quarantine files land on your machine. The container exit code is the CLI exit code, so a missing WEATHERAPI_KEY gives exit code 1.
