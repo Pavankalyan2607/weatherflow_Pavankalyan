@@ -30,7 +30,8 @@ WeatherFlow is a data engineering project that builds a repeatable pipeline to c
    pip install -r requirements.txt
    pip install -e .
    ```
-   ## How to run the pipeline
+
+## How to run the pipeline
 
 Make sure the virtual environment is active (`(.venv)` shows in the terminal prompt), then run:
 
@@ -62,7 +63,7 @@ Latest result: 64 passed.
     ----------------------------------------------------
     TOTAL                            444     44    90%
 
-    ## Backfill and incremental loads
+## Backfill and incremental loads
 
     python -m weatherflow run                       # incremental: only what is new, plus the forecast
     python -m weatherflow backfill --days 30        # 30 days ending 5 days ago
@@ -106,6 +107,8 @@ If the key is missing, the run stops with exit code 1 before any request is sent
 python -m weatherflow run --source open_meteo   # Open-Meteo only
 python -m weatherflow run --source weatherapi   # WeatherAPI only
 python -m weatherflow run --source all          # both (default)
+```
+
 ## PostgreSQL warehouse
 Run the warehouse in Docker and switch the pipeline to it with WAREHOUSE_TARGET=postgres. Setup, evidence and design notes are in docs/adr/postgres-warehouse.md.
 
